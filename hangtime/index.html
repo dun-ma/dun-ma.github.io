@@ -9,12 +9,13 @@
   <link rel="icon" href="./assets/mark.svg"/>
   <link rel="preload" href="./assets/air.webp" as="image"/>
   <link rel="preload" href="./assets/heading.ttf" as="font" type="font/ttf" crossorigin/>
-  <link rel="stylesheet" href="./style.css?v=mobile3"/>
+  <link rel="stylesheet" href="./style.css?v=wx4"/>
   <link rel="modulepreload" href="./plan.mjs"/>
-  <script type="module" src="./app.mjs?v=mobile3"></script>
+  <script type="module" src="./app.mjs?v=wx4"></script>
+  <script>setTimeout(function(){if(!window.hangtimeReady)document.getElementById('loaderHint').hidden=false},6500)</script>
   <link rel="modulepreload" href="./vendor/mediabunny.min.mjs" fetchpriority="low"/>
-  <link rel="modulepreload" href="./analyze.mjs?v=mobile3" fetchpriority="low"/>
-  <link rel="modulepreload" href="./export.mjs" fetchpriority="low"/>
+  <link rel="modulepreload" href="./analyze.mjs?v=wx4" fetchpriority="low"/>
+  <link rel="modulepreload" href="./export.mjs?v=wx4" fetchpriority="low"/>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -39,7 +40,6 @@
       <a id="githubLink" aria-label="GitHub 项目源码" target="_blank" rel="noopener noreferrer" href="https://github.com/dun-ma/dun-ma.github.io/tree/main/hangtime"><svg><use href="#github"/></svg><span>GitHub</span></a>
     </nav>
   </header>
-  <input type="file" hidden id="file" accept="video/*,.mp4,.mov,.m4v,.webm">
   <main>
     <section id="home" aria-labelledby="headline">
       <div class="poster" aria-hidden="true"></div>
@@ -49,10 +49,12 @@
           <h1 id="headline">定格你的<br><em>高光时刻</em></h1>
           <p class="lead">自动捕捉精彩瞬间，慢放、定格，一键成片。</p>
           <div class="actions">
-            <button class="primary" id="choose"><svg><use href="#upload"/></svg>选择视频</button>
+            <label class="primary picker" id="choose"><svg><use href="#upload"/></svg>选择视频<input type="file" id="file" aria-label="选择视频" accept="video/*"></label>
             <button class="secondary" id="demo"><svg><use href="#play"/></svg>试用样片</button>
           </div>
           <p class="limit">支持 MP4、MOV、WebM · 最长 90 秒</p>
+          <div id="wxHelp" hidden><label class="picker">从「文件」中选取<input type="file" id="fromFiles" aria-label="从文件中选取"></label></div>
+          <p class="hint" id="loaderHint" hidden>剪辑组件尚未就绪。<a href="./wechat.html">打开微信兼容版</a></p>
         </div>
       </div>
       <footer class="wrap">
@@ -63,7 +65,7 @@
     </section>
     <section id="editor" class="wrap" aria-label="慢动作剪辑" hidden>
       <div class="filebar"><div><strong id="filename"></strong><span id="meta"></span></div>
-        <button id="change">更换视频</button>
+        <label class="picker" id="change">更换视频<input type="file" id="replace" aria-label="更换视频" accept="video/*"></label>
       </div>
       <div class="workspace">
         <div class="viewer">
@@ -79,6 +81,7 @@
             <span id="total"></span>
             <button class="icon" id="volume" aria-label="打开预览原声" title="打开预览原声"><svg><use href="#muted"/></svg></button>
           </div>
+          <p id="modeNote" class="hint" role="status" hidden></p>
           <p id="previewNote" class="hint" role="status" hidden></p>
           <div class="timeline">
             <div class="tracklabel">
@@ -136,6 +139,7 @@
   <dialog id="busy" aria-labelledby="job"><div class="row"><h2 id="job"></h2><output id="percent" aria-live="off"></output></div>
     <progress max="1" value="0" id="bar"></progress>
     <p class="hint" id="readHint" hidden>如果原片还在云端，请先在相册完整下载，或保存到「文件」后再选。</p>
+    <video muted playsinline webkit-playsinline hidden id="samplePlayer"></video>
     <button class="secondary" id="cancel">取消</button>
   </dialog>
   <dialog id="result" aria-labelledby="done">
@@ -147,7 +151,7 @@
     <button class="primary" id="shareFile" hidden>保存或分享</button>
     <a class="primary" id="downloadLink" download><svg><use href="#download"/></svg>下载 MP4</a></div>
   </dialog>
-  <dialog id="error" aria-labelledby="errTitle"><h2 id="errTitle">没能完成处理</h2><p id="message"></p><button class="secondary dismiss">知道了</button></dialog>
+  <dialog id="error" aria-labelledby="errTitle"><h2 id="errTitle">没能完成处理</h2><p id="message"></p><p id="recovery" hidden>在微信里可点右上角「…」，选择「在浏览器打开」。</p><button class="secondary dismiss">知道了</button></dialog>
   <div id="drop" hidden>松开鼠标，导入视频</div>
 </body>
 </html>

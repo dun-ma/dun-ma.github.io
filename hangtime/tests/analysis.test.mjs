@@ -101,3 +101,31 @@ test('unavailable phone files and unsupported HEVC provide specific recovery ste
   }));
   await assert.rejects(analyze(new Blob(['video'])), /HEVC.*Safari.*H\.264/);
 });
+
+test('a stalled video capability probe falls back after metadata without losing the timeline', {timeout:2000}, async t => {
+  const entered = Promise.withResolvers();
+  t.mock.timers.enable({apis:['setTimeout']});
+  t.mock.method(InputVideoTrack.prototype, 'canDecode', () => {
+    entered.resolve();
+    return new Promise(() => {});
+  });
+  const file = new Blob([readFileSync(new URL('../assets/play.mp4', import.meta.url))]);
+  const result = analyze(file, {allowNative:true});
+  await entered.promise;
+  t.mock.timers.tick(6001);
+  const clip = await result;
+  assert.equal(clip.native, true);
+  assert.equal(clip.codec, 'avc');
+  assert.equal(clip.moments[0].time, clip.duration / 2);
+  assert.equal(clip.duration, 6.54);
+});
+
+test('cancelling a stalled capability probe never opens compatibility mode', {timeout:2000}, async t => {
+  const controller = new AbortController();
+  t.mock.method(InputVideoTrack.prototype, 'canDecode', () => {
+    controller.abort();
+    return new Promise(() => {});
+  });
+  const file = new Blob([readFileSync(new URL('../assets/play.mp4', import.meta.url))]);
+  await assert.rejects(analyze(file, {signal:controller.signal, allowNative:true}), {name:'AbortError'});
+});

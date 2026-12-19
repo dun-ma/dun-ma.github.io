@@ -1,4 +1,5 @@
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from './vendor/mediabunny.min.mjs';
+import { fileSource } from './source.mjs';
+import { ALL_FORMATS, Input, VideoSampleSink } from './vendor/mediabunny.min.mjs';
 
 const unit = x => Math.max(0, Math.min(1, x));
 const tile = 12;
@@ -254,10 +255,10 @@ function canvas(w, h) {
   return el;
 }
 
-export async function analyze(file, { signal, onMetadata, onProgress = () => {} } = {}) {
+export async function analyze(file, { signal, onMetadata, allowNative = false, onProgress = () => {} } = {}) {
   signal?.throwIfAborted();
   if (!file?.size) throw new Error('视频文件为空，请先将原片下载到设备，再重新选择。');
-  const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  const input = new Input({ source: fileSource(file, signal), formats: ALL_FORMATS });
   // Disposing the source releases pending reads even before the first frame.
   const cancel = () => input.dispose();
   signal?.addEventListener('abort', cancel, { once: true });
@@ -266,8 +267,10 @@ export async function analyze(file, { signal, onMetadata, onProgress = () => {} 
     signal?.throwIfAborted();
     const track = await input.getPrimaryVideoTrack();
     if (!track) throw new Error('没有找到视频轨道。请选择含有画面的录像。');
-    if (!await track.canDecode()) {
-      if (await track.getCodec() === 'hevc')
+    const codec = await track.getCodec();
+    const compatible = allowNative && (codec === 'avc' || codec === 'hevc');
+    if (!compatible && !await track.canDecode().catch(() => false)) {
+      if (codec === 'hevc')
         throw new Error('此浏览器无法解码 HEVC（H.265）视频。请用新版 Safari 打开，或先转为 H.264 编码的 MP4。');
       throw new Error('浏览器无法分析这段视频，请试试 H.264 编码的 MP4。');
     }
@@ -284,40 +287,18 @@ export async function analyze(file, { signal, onMetadata, onProgress = () => {} 
     signal?.throwIfAborted();
     onMetadata?.({ width, height, duration, fps });
     signal?.throwIfAborted();
-    const scale = 256 / Math.max(width, height);
-    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
-    const ctx = canvas(w, h).getContext('2d', { alpha: false, willReadFrequently: true });
-    const finder = new MomentFinder(w, h), thumbnails = [];
-    const count = Math.max(12, Math.min(1080, Math.ceil(duration * Math.min(fps, 15))));
-    const times = Array.from({ length: count }, (_, i) => origin + duration * i / count);
-    let index = 0, lastYield = performance.now();
-    for await (const frame of new VideoSampleSink(track).samplesAtTimestamps(times)) {
-      try {
-        signal?.throwIfAborted();
-        if (frame) {
-          frame.draw(ctx, 0, 0, w, h);
-          finder.add(Math.max(0, frame.timestamp - origin), ctx.getImageData(0, 0, w, h).data);
-          if (index >= Math.floor((thumbnails.length + .5) * count / 12)) {
-            const still = canvas(w, h);
-            still.getContext('2d').drawImage(ctx.canvas, 0, 0);
-            thumbnails.push(still);
-          }
-        }
-      } finally {
-        frame?.close();
-      }
-      index++;
-      if (performance.now() - lastYield > 45) {
-        onProgress(index / count);
-        await new Promise(resolve => setTimeout(resolve, 0));
-        lastYield = performance.now();
-      }
-    }
-    signal?.throwIfAborted();
-    if (!finder.frames.length) throw new Error('无法读取视频画面。');
-    const moments = finder.moments(duration);
-    onProgress(1);
-    return { moments, thumbnails, width, height, duration, fps };
+    const info = {width, height, duration, fps, codec};
+    const scan = (signal, report) => decodeMoments(track, origin, info, signal, report);
+    if (!compatible) return {...info, ...await scan(signal, onProgress)};
+    const analysis = await tryCodec(async (local, heartbeat) => {
+      if (!await track.canDecode()) return null;
+      local.throwIfAborted();
+      return scan(local, value => { heartbeat(); onProgress(value); });
+    }, signal);
+    if (analysis) return {...info, ...analysis};
+    // The container is valid. A missing or stalled decoder must not discard it.
+    return {...info, native: true, thumbnails: [],
+      moments: [{time: duration / 2, x: .5, y: .5, score: 0}]};
   } catch (error) {
     signal?.throwIfAborted();
     if (['NotReadableError', 'NotFoundError', 'NotAllowedError', 'SecurityError'].includes(error.name) ||
@@ -330,4 +311,68 @@ export async function analyze(file, { signal, onMetadata, onProgress = () => {} 
     signal?.removeEventListener('abort', cancel);
     input.dispose();
   }
+}
+
+// Bound inactivity, never total clip length. Some WebViews expose WebCodecs
+// but never settle their support probe or return a decoded frame.
+export async function tryCodec(work, signal, idle = 6000) {
+  signal?.throwIfAborted();
+  const local = new AbortController();
+  const cancel = () => local.abort();
+  signal?.addEventListener('abort', cancel, {once:true});
+  let timer;
+  const heartbeat = () => {
+    clearTimeout(timer);
+    timer = setTimeout(cancel, idle);
+  };
+  try {
+    const stopped = new Promise(resolve => {
+      local.signal.addEventListener('abort', () => resolve(null), {once:true});
+    });
+    heartbeat();
+    return await Promise.race([stopped, work(local.signal, heartbeat)]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+    signal?.throwIfAborted();
+  }
+}
+
+async function decodeMoments(track, origin, {width, height, duration, fps}, signal, onProgress) {
+  const scale = 256 / Math.max(width, height);
+  const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+  const ctx = canvas(w, h).getContext('2d', { alpha: false, willReadFrequently: true });
+  const finder = new MomentFinder(w, h), thumbnails = [];
+  const count = Math.max(12, Math.min(1080, Math.ceil(duration * Math.min(fps, 15))));
+  const times = Array.from({ length: count }, (_, i) => origin + duration * i / count);
+  let index = 0, lastYield = performance.now();
+  for await (const frame of new VideoSampleSink(track).samplesAtTimestamps(times)) {
+    try {
+      signal?.throwIfAborted();
+      if (frame) {
+        frame.draw(ctx, 0, 0, w, h);
+        finder.add(Math.max(0, frame.timestamp - origin), ctx.getImageData(0, 0, w, h).data);
+        if (index >= Math.floor((thumbnails.length + .5) * count / 12)) {
+          const still = canvas(w, h);
+          still.getContext('2d').drawImage(ctx.canvas, 0, 0);
+          thumbnails.push(still);
+        }
+      }
+    } finally {
+      frame?.close();
+    }
+    index++;
+    if (performance.now() - lastYield > 45) {
+      onProgress(index / count);
+      await new Promise(resolve => setTimeout(resolve, 0));
+      lastYield = performance.now();
+    }
+  }
+  signal?.throwIfAborted();
+  if (!finder.frames.length) throw new Error('无法读取视频画面。');
+  const moments = finder.moments(duration);
+  onProgress(1);
+  return { moments, thumbnails };
 }

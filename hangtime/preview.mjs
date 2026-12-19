@@ -1,11 +1,12 @@
-import {ALL_FORMATS, BlobSource, Input, VideoSampleSink} from './vendor/mediabunny.min.mjs';
+import { fileSource } from './source.mjs';
+import {ALL_FORMATS, Input, VideoSampleSink} from './vendor/mediabunny.min.mjs';
 
 // Some embedded browsers expose WebCodecs but cannot start a blob-backed
 // video element. Read the same samples as the exporter without playing a URL.
 // Only the preview is silent. The MP4 encoder still uses the original track.
 export async function previewFrames(clip, canvas, plan, start, animate, signal, present) {
   signal.throwIfAborted();
-  const input = new Input({source: new BlobSource(clip.file), formats: ALL_FORMATS});
+  const input = new Input({source: fileSource(clip.file, signal), formats: ALL_FORMATS});
   const release = () => input.dispose();
   signal.addEventListener('abort', release, {once: true});
   try {

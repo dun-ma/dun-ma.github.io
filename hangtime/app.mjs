@@ -1,5 +1,6 @@
 import { makePlan } from './plan.mjs';
 
+const wechat = /MicroMessenger/i.test(navigator.userAgent);
 const $ = id => document.getElementById(id);
 const video = $('source'), player = $('stagePlay'), progress = $('progress');
 const limit = (v, max) => Math.max(0, Math.min(max, v));
@@ -40,6 +41,12 @@ function watchPreview() {
 function useFrames() {
   if (!clip || frameMode) return;
   cancelWait();
+  if (clip.native) {
+    stop();
+    $('previewNote').hidden = false;
+    $('previewNote').textContent = '播放器没有响应。可在时间轴手动选点并导出，或点右上角「…」在系统浏览器中打开。';
+    return;
+  }
   frameMode = true;
   cancelAnimationFrame(animation);
   video.pause();
@@ -64,7 +71,7 @@ async function drawFrames(animate) {
     // Coalesce successive slider moves instead of opening a decoder for each.
     if (!animate) await new Promise(resolve => setTimeout(resolve, 60));
     signal.throwIfAborted();
-    const {previewFrames} = await import('./preview.mjs');
+    const {previewFrames} = await import('./preview.mjs?v=wx4');
     signal.throwIfAborted();
     await previewFrames(clip, frames, plan, current, animate, signal, t => enterFrame(t, false));
     if (!signal.aborted && animate) {
@@ -222,8 +229,8 @@ function step(dir) {
 function reset() {
   selected = clip.moments[0];
   $('hold').value = .8;
-  $('zoom').checked = true;
-  $('audio').checked = true;
+  $('zoom').checked = !clip.remux;
+  $('audio').checked = !$('audio').disabled;
   speed = .4;
   update();
 }
@@ -235,6 +242,14 @@ function edit(data) {
   video.hidden = false;
   $('volume').hidden = false;
   $('previewNote').hidden = true;
+  $('modeNote').hidden = !data.remux && !data.native;
+  $('modeNote').textContent = [
+    data.remux && '兼容模式保留慢放和定格，不推近镜头。',
+    data.native && !data.thumbnails.length && '拖动橙线手动选择定格时间。',
+    data.remux && (!window.AudioEncoder || !window.AudioDecoder) && '当前环境只能导出无声视频。'
+  ].filter(Boolean).join('');
+  $('zoom').disabled = !!data.remux;
+  $('audio').disabled = !!(data.remux && (!window.AudioEncoder || !window.AudioDecoder));
   if (clip?.url) URL.revokeObjectURL(clip.url);
   clip = data;
   $('stage').classList.toggle('portrait', clip.height > clip.width);
@@ -245,8 +260,13 @@ function edit(data) {
   // The only HTML video element used at import is the visible, inline player.
   // Neither metadata parsing nor exporting depends on its events.
   if (clip.url) {
-    video.src = clip.url;
-    video.load();
+    try {
+      video.src = clip.url;
+      video.load();
+    } catch {
+      URL.revokeObjectURL(clip.url);
+      clip.url = null;
+    }
   }
   $('filename').textContent = clip.file.name;
   $('meta').textContent = clip.width + ' × ' + clip.height + ' · ' + Math.round(clip.fps) + ' fps';
@@ -268,6 +288,7 @@ function edit(data) {
 }
 function fail(message) {
   $('message').textContent = message;
+  $('recovery').hidden = !wechat;
   $('error').showModal();
 }
 async function job(title, work) {
@@ -305,8 +326,6 @@ async function loadClip(file) {
   if (pending) return;
   const demo = !file;
   const data = await job(demo ? '正在载入样片' : '正在读取视频', async ({signal, onProgress}) => {
-    if (!window.VideoDecoder || !window.VideoEncoder)
-      throw new Error('此浏览器不支持本地视频编解码，请在新版 Chrome、Edge 或 Safari 中打开。');
     if (demo) {
       const response = await fetch('./assets/play.mp4', {signal});
       if (!response.ok) throw new Error('暂时无法载入样片。请重试，或直接选择自己的视频。');
@@ -329,13 +348,15 @@ async function loadClip(file) {
       $('job').textContent = '正在读取视频';
     }
     signal.throwIfAborted();
-    const {analyze} = await import('./analyze.mjs?v=mobile3');
-    signal.throwIfAborted();
     const hint = setTimeout(() => {
       if (!signal.aborted) $('readHint').hidden = false;
     }, 8000);
     try {
+      const {analyze, MomentFinder, tryCodec} = await import('./analyze.mjs?v=wx4');
+      signal.throwIfAborted();
+      const report = v => onProgress(demo ? .75 + .25 * v : v);
       const result = await analyze(file, {
+        allowNative: true,
         signal,
         onMetadata() {
           clearTimeout(hint);
@@ -343,9 +364,26 @@ async function loadClip(file) {
           $('readHint').hidden = true;
           $('job').textContent = '正在寻找精彩瞬间';
         },
-        onProgress: v => onProgress(demo ? .75 + .25 * v : v),
+        onProgress: report,
       });
-      return {file, ...result};
+      signal.throwIfAborted();
+      if (result.native) {
+        const {samplePlayer} = await import('./native.mjs');
+        signal.throwIfAborted();
+        $('job').textContent = '正在切换到兼容模式';
+        report(0);
+        await samplePlayer(file, result, MomentFinder, $('samplePlayer'), signal, report);
+        signal.throwIfAborted();
+      }
+      const canCopy = ['avc','hevc'].includes(result.codec);
+      let remux = result.native || !window.VideoEncoder;
+      if (!remux && wechat && canCopy) {
+        const {canEncodeVideo} = await import('./vendor/mediabunny.min.mjs');
+        remux = !await tryCodec(() => canEncodeVideo('avc', {width:1280, height:720, bitrate:4000000, frameRate:30}), signal, 3000);
+      }
+      if (remux && !canCopy)
+        throw new Error('当前浏览器只能直接处理 H.264 或 HEVC 视频。请换用相册原片或系统浏览器。');
+      return {file, ...result, remux};
     } finally {
       clearTimeout(hint);
     }
@@ -358,7 +396,11 @@ async function loadClip(file) {
 async function save() {
   const sound = $('audio').checked;
   const result = await job('正在导出 MP4', async opts => {
-    const {render} = await import('./export.mjs');
+    if (clip.remux) {
+      const {remux} = await import('./remux.mjs');
+      return remux(clip.file, plan, {...opts, sound});
+    }
+    const {render} = await import('./export.mjs?v=wx4');
     return render(clip.file, plan, {...opts, sound});
   });
   if (!result) return;
@@ -400,11 +442,16 @@ function cancelJob() {
 }
 $('cancel').onclick = cancelJob;
 $('busy').oncancel = cancelJob;
-$('choose').onclick = $('change').onclick = () => {stop(); $('file').value = ''; $('file').click()};
-$('file').onchange = e => {
-  const file = e.target.files[0];
-  if (file) loadClip(file);
-};
+// A direct tap on an actual input preserves the system picker gesture in WebViews.
+$('wxHelp').hidden = !wechat && !location.pathname.endsWith('/wechat.html');
+for (const input of [$('file'), $('replace'), $('fromFiles')]) {
+  input.onclick = () => {stop(); input.value = ''};
+  input.onchange = () => {
+    const file = input.files[0];
+    if (file) loadClip(file);
+  };
+  if (input.files[0]) loadClip(input.files[0]);
+}
 $('demo').onclick = () => loadClip();
 $('toggle').onclick = player.onclick = toggle;
 $('preview').onclick = preview;
@@ -451,3 +498,6 @@ window.addEventListener('drop', e => {
   $('drop').hidden = true;
   if (!document.querySelector('dialog[open]') && e.dataTransfer.files.length) loadClip(e.dataTransfer.files[0]);
 });
+
+window.hangtimeReady = true;
+$('loaderHint').hidden = true;

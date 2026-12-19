@@ -1,5 +1,6 @@
+import { fileSource } from './source.mjs';
 import {
-  ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource, BlobSource,
+  ALL_FORMATS, AudioSample, AudioSampleSink, AudioSampleSource,
   BufferTarget, CanvasSource, Input, Mp4OutputFormat, Output, VideoSampleSink,
   canEncodeAudio, canEncodeVideo,
 } from './vendor/mediabunny.min.mjs';
@@ -26,7 +27,7 @@ async function videoFormat(track) {
   throw new Error('当前浏览器无法导出 H.264 视频。请用新版 Chrome、Edge 或 Safari 打开。');
 }
 
-async function readAudio(input, first, duration, signal) {
+export async function readAudio(input, first, duration, signal) {
   const track = await input.getPrimaryAudioTrack();
   if (!track || !await track.canDecode()) return null;
   const sampleRate = await track.getSampleRate();
@@ -145,7 +146,9 @@ async function startMovie(canvas, bitrate, audio, plan, signal, onProgress) {
 export async function render(file, plan, {signal, onProgress = () => {}, sound = true} = {}) {
   checkAbort(signal);
   if (!Number.isFinite(plan.duration) || plan.duration <= 0) throw new Error('成片时长无效。');
-  const input = new Input({source: new BlobSource(file), formats: ALL_FORMATS});
+  const input = new Input({source: fileSource(file, signal), formats: ALL_FORMATS});
+  const cancel = () => input.dispose();
+  signal?.addEventListener('abort', cancel, {once:true});
   let movie;
   try {
     onProgress(0);
@@ -204,6 +207,7 @@ export async function render(file, plan, {signal, onProgress = () => {}, sound =
     checkAbort(signal);
     throw error;
   } finally {
+    signal?.removeEventListener('abort', cancel);
     input.dispose();
   }
 }
