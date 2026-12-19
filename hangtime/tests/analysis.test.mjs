@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyze, MomentFinder } from '../analyze.mjs';
+
+function scene(w, h, { background = 90, pan = 0, ball = null } = {}) {
+  const rgba = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = 4 * (y * w + x);
+      const gray = background + Math.round(15 * Math.sin((x - pan + 3 * y) / 4)
+        + 14 * Math.cos((x - pan - y) / 3));
+      rgba[p] = rgba[p + 1] = rgba[p + 2] = gray;
+      rgba[p + 3] = 255;
+      if (ball && (x - ball.x) ** 2 + (y - ball.y) ** 2 <= 36) {
+        rgba[p] = 225; rgba[p + 1] = 96; rgba[p + 2] = 42;
+      }
+    }
+  }
+  return rgba;
+}
+
+test('vertical footage: a rising ball outranks a hard cut and camera motion', () => {
+  const w = 144, h = 256;
+  const finder = new MomentFinder(w, h);
+  for (let i = 0; i < 75; i++) {
+    const ball = i >= 35 && i < 50 ? { x: 78 + (i - 35) * 2, y: 154 - (i - 35) * 7 } : null;
+    finder.add(i / 15, scene(w, h, { pan: i * 2, background: i < 18 ? 180 : 70, ball }));
+  }
+  const [first] = finder.moments(5);
+  assert.ok(first.time >= 36 / 15 && first.time < 49 / 15);
+  assert.ok(first.x > .5 && first.x < .8);
+  assert.ok(first.y > .2 && first.y < .6);
+});
+
+test('no motion: return a single centered fallback instead of arbitrary peaks', () => {
+  const finder = new MomentFinder(256, 144);
+  const frame = scene(256, 144);
+  for (let i = 0; i < 50; i++) finder.add(i / 15, frame);
+  assert.deepEqual(finder.moments(3.3), [{ time: 1.65, x: .5, y: .5, score: 0 }]);
+});
+
+test('spaced peaks are returned in score order, not as adjacent frames', () => {
+  const finder = new MomentFinder(256, 144);
+  for (let i = 0; i < 150; i++) {
+    const offset = i % 45;
+    const ball = offset >= 19 && offset < 30 ? { x: 96 + 2 * offset, y: 98 - (offset - 19) * 6 } : null;
+    finder.add(i / 15, scene(256, 144, { ball }));
+  }
+  const picks = finder.moments(10);
+  assert.equal(picks.length, 3);
+  for (let i = 1; i < picks.length; i++) {
+    assert.ok(picks[i - 1].score >= picks[i].score);
+    assert.ok(picks.slice(0, i).every(earlier => Math.abs(earlier.time - picks[i].time) > 2));
+  }
+});
+
+test('a cancelled analysis stops before opening a decoder', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(analyze(new Blob(), { signal: controller.signal }), { name: 'AbortError' });
+});

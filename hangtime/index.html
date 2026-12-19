@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+  <meta name="theme-color" content="#080808"/>
+  <meta name="description" content="用 Hangtime 给篮球视频加上慢动作、推近和定格。浏览器本地剪辑，直接下载 MP4。"/>
+  <title>Hangtime · 篮球慢动作剪辑</title>
+  <link rel="icon" href="./assets/mark.svg"/>
+  <link rel="preload" href="./assets/air.webp" as="image"/>
+  <link rel="preload" href="./assets/heading.ttf" as="font" type="font/ttf" crossorigin/>
+  <link rel="stylesheet" href="./style.css"/>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="upload" viewBox="0 0 24 24"><path d="M12 16V3m-5.5 5.5L12 3l5.5 5.5M4 15v4a2 2 0 002 2h12a2 2 0 002-2v-4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4.9v14.2q0 2 1.8.95l12-7q1.8-1 0-2.1l-12-7Q6 2.9 6 4.9Z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zm8 0h4v16h-4z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="11" rx="2.5"/><path d="M7.5 10V7A4.5 4.5 0 0116.5 7v3M12 15v2"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.75 2.75 0 115.3 1c-.5 1.3-2.6 1.7-2.6 3.4M12 17h.01"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .55a11.72 11.72 0 0 0-3.71 22.84c.59.11.8-.25.8-.56v-2.19c-3.26.71-3.95-1.38-3.95-1.38-.53-1.35-1.3-1.71-1.3-1.71-1.06-.73.08-.72.08-.72 1.17.08 1.79 1.21 1.79 1.21 1.04 1.79 2.73 1.27 3.4.97.1-.75.41-1.27.74-1.56-2.6-.3-5.33-1.3-5.33-5.79 0-1.28.46-2.33 1.21-3.15-.12-.3-.52-1.49.11-3.11 0 0 .98-.31 3.22 1.2a11.12 11.12 0 0 1 5.87 0c2.24-1.51 3.21-1.2 3.21-1.2.64 1.62.24 2.81.12 3.11.76.82 1.21 1.87 1.21 3.15 0 4.5-2.74 5.49-5.35 5.78.42.37.8 1.08.8 2.18v3.21c0 .31.21.68.81.56A11.72 11.72 0 0 0 12 .55Z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M5 5v14m14-14L8 12l11 7z"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="M19 5v14M5 5l11 7-11 7z"/></symbol>
+    <symbol id="restart" viewBox="0 0 24 24"><path d="M4 10a8 8 0 118 10 8 8 0 01-7.2-4.5M4 4v6h6"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 9a4 4 0 010 6m3-9a8 8 0 010 12"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 10l5 5m0-5-5 5"/></symbol>
+  </svg>
+  <header class="wrap">
+    <a class="wordmark" href="./" aria-label="Hangtime 首页"><img src="./assets/mark.svg" alt="" width="48" height="36"><span>HANGTIME</span></a>
+    <nav>
+      <button id="help"><svg><use href="#question"/></svg>使用说明</button>
+      <a id="githubLink" aria-label="GitHub 项目源码" target="_blank" rel="noopener noreferrer" href="https://github.com/dun-ma/dun-ma.github.io/tree/main/hangtime"><svg><use href="#github"/></svg><span>GitHub</span></a>
+    </nav>
+  </header>
+  <input type="file" hidden id="file" accept="video/*,.mp4,.mov,.m4v,.webm">
+  <main>
+    <section id="home" aria-labelledby="headline">
+      <div class="poster" aria-hidden="true"></div>
+      <div class="wrap intro">
+        <div class="copy">
+          <p class="kicker"><i></i>篮球慢动作剪辑</p>
+          <h1 id="headline">定格你的<br><em>高光时刻</em></h1>
+          <p class="lead">自动捕捉精彩瞬间，慢放、定格，一键成片。</p>
+          <div class="actions">
+            <button class="primary" id="choose"><svg><use href="#upload"/></svg>选择视频</button>
+            <button class="secondary" id="demo"><svg><use href="#play"/></svg>试用样片</button>
+          </div>
+          <p class="limit">支持 MP4、MOV、WebM · 最长 90 秒</p>
+        </div>
+      </div>
+      <footer class="wrap">
+        <span><svg><use href="#lock"/></svg>视频仅在本机处理</span>
+        <div class="ticks" aria-hidden="true"><i></i></div>
+        <span class="stamp" aria-hidden="true">00:00:03<span>:06</span></span>
+      </footer>
+    </section>
+    <section id="editor" class="wrap" aria-label="慢动作剪辑" hidden>
+      <div class="filebar"><div><strong id="filename"></strong><span id="meta"></span></div>
+        <button id="change">更换视频</button>
+      </div>
+      <div class="workspace">
+        <div class="viewer">
+          <div id="stage">
+            <div id="surface"><video playsinline preload="auto" id="source"></video></div>
+            <span id="speedTag" hidden></span>
+            <button id="stagePlay" aria-label="预览成片"><svg><use href="#play"/></svg></button>
+          </div>
+          <div class="transport">
+            <button class="icon" id="toggle" title="播放 / 暂停（空格）" aria-label="播放"><svg><use href="#play"/></svg></button>
+            <output id="elapsed">00:00</output>
+            <input class="slider" id="progress" type="range" step=".01" min="0" value="0" aria-label="成片播放进度">
+            <span id="total"></span>
+            <button class="icon" id="volume" aria-label="打开预览原声" title="打开预览原声"><svg><use href="#muted"/></svg></button>
+          </div>
+          <div class="timeline">
+            <div class="tracklabel">
+              <div class="markline"><label for="point">定格点</label><button id="mark">定格当前帧</button></div>
+              <div class="frames">
+                <button id="prevFrame" class="icon" aria-label="上一帧" title="上一帧"><svg><use href="#back"/></svg></button>
+                <output id="moment"></output>
+                <button id="nextFrame" class="icon" aria-label="下一帧" title="下一帧"><svg><use href="#next"/></svg></button>
+              </div>
+            </div>
+            <div id="strip">
+              <div id="thumbs"></div>
+              <div id="slowZone"></div><div id="marker"></div>
+              <input id="point" type="range" value="0" min="0" step=".001" aria-label="拖动选择原片定格点">
+            </div>
+            <div class="tips"><span>00:00</span><span>拖动橙线，选择定格画面</span><span id="originalEnd"></span></div>
+          </div>
+        </div>
+        <aside>
+          <div class="settinghead"><h2>慢动作</h2><button id="reset"><svg><use href="#restart"/></svg>重置</button></div>
+          <div id="alternatives">
+            <h3>推荐瞬间</h3><div class="group" id="moments"></div>
+          </div>
+          <div><h3>慢放速度</h3>
+            <div class="group" id="speeds">
+              <button data-rate=".25">0.25×</button><button data-rate=".4">0.4×</button><button data-rate=".5">0.5×</button><button data-rate=".75">0.75×</button>
+            </div>
+          </div>
+          <div><div class="row"><label for="hold">定格时长</label><output id="holdValue"></output></div>
+            <input class="slider" type="range" id="hold" min="0" max="2" step=".1" value=".8">
+          </div>
+          <div class="options">
+            <label class="row">镜头推近<input type="checkbox" id="zoom" checked></label>
+            <label class="row">保留原声<input type="checkbox" id="audio" checked></label>
+          </div>
+          <div class="exportarea">
+            <button class="secondary" id="preview"><svg><use href="#play"/></svg>预览高光</button>
+            <button class="primary" id="export"><svg><use href="#download"/></svg>导出 MP4</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <dialog id="guide" aria-labelledby="helpTitle">
+    <button class="icon dismiss" aria-label="关闭使用说明"><svg><use href="#close"/></svg></button>
+    <h2 id="helpTitle">使用说明</h2>
+    <h3>选一段篮球视频</h3>
+    <p>点击「选择视频」或把视频拖到网页上。建议选一个完整回合，最长 90 秒。帧率越高，慢动作越流畅。推荐使用 H.264 编码的 MP4。</p>
+    <h3>选定高光</h3>
+    <p>自动推荐会参考画面运动和球的轨迹。播放到想停的画面时点「定格当前帧」，也可以拖动缩略图上的橙线，用左右方向键逐帧微调。定格时长设为 0 秒可只保留慢放。</p>
+    <h3>预览并保存</h3>
+    <p>「预览高光」从动作前开始播放。下方播放条可看完整成片，空格键控制播放。点击「导出 MP4」，完成后下载。视频只在当前设备处理，请保持页面打开。</p>
+    <p class="fine">样片画面来自 <a href="https://www.pexels.com/video/a-man-dunking-the-basketball-5191590/" target="_blank" rel="noopener noreferrer">Pavel Danilyuk / Pexels</a></p>
+  </dialog>
+  <dialog id="busy" aria-labelledby="job"><div class="row"><h2 id="job"></h2><output id="percent" aria-live="off"></output></div>
+    <progress max="1" value="0" id="bar"></progress>
+    <button class="secondary" id="cancel">取消</button>
+  </dialog>
+  <dialog id="result" aria-labelledby="done">
+    <button class="icon dismiss" aria-label="返回编辑"><svg><use href="#close"/></svg></button>
+    <h2 id="done">成片已生成</h2>
+    <video controls playsinline id="movie"></video>
+    <p id="details"></p>
+    <div class="actions"><button class="secondary dismiss">继续编辑</button>
+    <a class="primary" id="downloadLink" download><svg><use href="#download"/></svg>下载 MP4</a></div>
+  </dialog>
+  <dialog id="error" aria-labelledby="errTitle"><h2 id="errTitle">没能完成处理</h2><p id="message"></p><button class="secondary dismiss">知道了</button></dialog>
+  <div id="drop" hidden>松开鼠标，导入视频</div>
+</body>
+</html>

@@ -1,0 +1,4 @@
+Mediabunny 1.66.5, distributed under the Mozilla Public License 2.0.
+Corresponding source: https://registry.npmjs.org/mediabunny/-/mediabunny-1.66.5.tgz (src/).
+https://github.com/Vanilagy/mediabunny
+See Mediabunny-LICENSE.txt.
