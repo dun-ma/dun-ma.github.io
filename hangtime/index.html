@@ -9,11 +9,11 @@
   <link rel="icon" href="./assets/mark.svg"/>
   <link rel="preload" href="./assets/air.webp" as="image"/>
   <link rel="preload" href="./assets/heading.ttf" as="font" type="font/ttf" crossorigin/>
-  <link rel="stylesheet" href="./style.css"/>
+  <link rel="stylesheet" href="./style.css?v=mobile3"/>
   <link rel="modulepreload" href="./plan.mjs"/>
-  <script type="module" src="./app.mjs"></script>
+  <script type="module" src="./app.mjs?v=mobile3"></script>
   <link rel="modulepreload" href="./vendor/mediabunny.min.mjs" fetchpriority="low"/>
-  <link rel="modulepreload" href="./analyze.mjs" fetchpriority="low"/>
+  <link rel="modulepreload" href="./analyze.mjs?v=mobile3" fetchpriority="low"/>
   <link rel="modulepreload" href="./export.mjs" fetchpriority="low"/>
 </head>
 <body>
@@ -68,7 +68,7 @@
       <div class="workspace">
         <div class="viewer">
           <div id="stage">
-            <div id="surface"><video playsinline preload="auto" id="source"></video></div>
+            <div id="surface"><video muted playsinline webkit-playsinline preload="auto" id="source"></video><canvas id="frames" hidden></canvas></div>
             <span id="speedTag" hidden></span>
             <button id="stagePlay" aria-label="预览成片"><svg><use href="#play"/></svg></button>
           </div>
@@ -79,6 +79,7 @@
             <span id="total"></span>
             <button class="icon" id="volume" aria-label="打开预览原声" title="打开预览原声"><svg><use href="#muted"/></svg></button>
           </div>
+          <p id="previewNote" class="hint" role="status" hidden></p>
           <div class="timeline">
             <div class="tracklabel">
               <div class="markline"><label for="point">定格点</label><button id="mark">定格当前帧</button></div>
@@ -134,6 +135,7 @@
   </dialog>
   <dialog id="busy" aria-labelledby="job"><div class="row"><h2 id="job"></h2><output id="percent" aria-live="off"></output></div>
     <progress max="1" value="0" id="bar"></progress>
+    <p class="hint" id="readHint" hidden>如果原片还在云端，请先在相册完整下载，或保存到「文件」后再选。</p>
     <button class="secondary" id="cancel">取消</button>
   </dialog>
   <dialog id="result" aria-labelledby="done">
@@ -142,6 +144,7 @@
     <video controls playsinline id="movie"></video>
     <p id="details"></p>
     <div class="actions"><button class="secondary dismiss">继续编辑</button>
+    <button class="primary" id="shareFile" hidden>保存或分享</button>
     <a class="primary" id="downloadLink" download><svg><use href="#download"/></svg>下载 MP4</a></div>
   </dialog>
   <dialog id="error" aria-labelledby="errTitle"><h2 id="errTitle">没能完成处理</h2><p id="message"></p><button class="secondary dismiss">知道了</button></dialog>

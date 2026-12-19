@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Input, InputVideoTrack } from '../vendor/mediabunny.min.mjs';
 import { analyze, MomentFinder } from '../analyze.mjs';
 
 function scene(w, h, { background = 90, pan = 0, ball = null } = {}) {
@@ -58,4 +60,44 @@ test('a cancelled analysis stops before opening a decoder', async () => {
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(analyze(new Blob(), { signal: controller.signal }), { name: 'AbortError' });
+});
+
+test('metadata includes the display orientation before the first frame is decoded', async t => {
+  const bytes = readFileSync(new URL('../assets/play.mp4', import.meta.url));
+  // Apply a 90-degree phone rotation to the sample's first track header in memory.
+  const header = bytes.indexOf('tkhd');
+  assert.ok(header > 0);
+  const matrix = header + (bytes[header + 4] === 1 ? 56 : 44);
+  [0, 65536, 0, -65536, 0, 0, 720 * 65536, 0, 0x40000000]
+    .forEach((n, i) => bytes.writeInt32BE(n, matrix + 4 * i));
+  t.mock.method(InputVideoTrack.prototype, 'canDecode', async () => true);
+  const controller = new AbortController();
+  const events = [];
+  await assert.rejects(analyze(new Blob([bytes]), {
+    signal: controller.signal,
+    onProgress: n => events.push(n),
+    onMetadata(info) { events.push(info); controller.abort(); },
+  }), { name: 'AbortError' });
+  assert.deepEqual(events, [0, { width: 720, height: 1280, duration: 6.54, fps: 50 }]);
+});
+
+test('cancellation releases an in-flight read before metadata is available', { timeout: 1500 }, async () => {
+  const file = new Blob(['x'.repeat(1024)]);
+  const controller = new AbortController();
+  file.slice = () => {
+    queueMicrotask(() => controller.abort());
+    return { stream: () => new ReadableStream(), arrayBuffer: () => new Promise(() => {}) };
+  };
+  await assert.rejects(analyze(file, { signal: controller.signal }), { name: 'AbortError' });
+});
+
+test('unavailable phone files and unsupported HEVC provide specific recovery steps', async t => {
+  await assert.rejects(analyze(new Blob()), /文件为空/);
+  const file = new Blob(['x'.repeat(1024)]);
+  file.slice = () => { throw new DOMException('unavailable', 'NotReadableError'); };
+  await assert.rejects(analyze(file), /下载到设备/);
+  t.mock.method(Input.prototype, 'getPrimaryVideoTrack', async () => ({
+    canDecode: async () => false, getCodec: async () => 'hevc',
+  }));
+  await assert.rejects(analyze(new Blob(['video'])), /HEVC.*Safari.*H\.264/);
 });

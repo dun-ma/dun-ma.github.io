@@ -18,12 +18,82 @@ function icon(button, value, title) {
 }
 let clip, plan, current = 0, playing = false, speed = .4, selected;
 let pending, resultURL, animation, lastTick, manual = false;
+let frameMode = false, frameJob, waitTimer, shareable;
+const frames = $('frames');
+
+function cancelFrames() {
+  frameJob?.abort();
+  frameJob = null;
+}
+function cancelWait() {
+  clearTimeout(waitTimer);
+  waitTimer = null;
+}
+function watchPreview() {
+  if (waitTimer || frameMode || !clip) return;
+  // This timer switches renderers. It never blocks import or discards a clip.
+  waitTimer = setTimeout(() => {
+    waitTimer = null;
+    if (video.readyState < 2 || video.seeking || video.error) useFrames();
+  }, 2500);
+}
+function useFrames() {
+  if (!clip || frameMode) return;
+  cancelWait();
+  frameMode = true;
+  cancelAnimationFrame(animation);
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.hidden = true;
+  frames.hidden = false;
+  const scale = Math.min(1, 960 / Math.max(clip.width, clip.height));
+  frames.width = Math.max(1, Math.round(clip.width * scale));
+  frames.height = Math.max(1, Math.round(clip.height * scale));
+  $('volume').hidden = true;
+  $('previewNote').textContent = '已切换到静音预览，导出原声不受影响。';
+  $('previewNote').hidden = false;
+  drawFrames(playing);
+}
+async function drawFrames(animate) {
+  cancelFrames();
+  const controller = new AbortController();
+  frameJob = controller;
+  const {signal} = controller;
+  try {
+    // Coalesce successive slider moves instead of opening a decoder for each.
+    if (!animate) await new Promise(resolve => setTimeout(resolve, 60));
+    signal.throwIfAborted();
+    const {previewFrames} = await import('./preview.mjs');
+    signal.throwIfAborted();
+    await previewFrames(clip, frames, plan, current, animate, signal, t => enterFrame(t, false));
+    if (!signal.aborted && animate) {
+      enterFrame(plan.duration, false);
+      stop();
+    }
+  } catch (err) {
+    if (signal.aborted) return;
+    stop();
+    $('previewNote').textContent = '当前浏览器无法实时预览。仍可根据缩略图选点并导出 MP4，或在 Safari 中打开。';
+  }
+}
+video.addEventListener('error', () => { if (video.hasAttribute('src')) useFrames() });
+video.addEventListener('loadedmetadata', () => {
+  if (!frameMode && plan && video.readyState >= 1)
+    video.currentTime = Math.min(plan.at(current).time, clip.duration - .0001);
+});
+for (const name of ['loadeddata','seeked','canplay']) {
+  video.addEventListener(name, () => {
+    if (video.readyState >= 2 && !video.seeking) cancelWait();
+  });
+}
 video.playsInline = true;
 video.muted = true;
 video.preservesPitch = false;
 
 function stop() {
   playing = false;
+  cancelFrames();
   video.pause();
   cancelAnimationFrame(animation);
   player.classList.remove('playing');
@@ -33,12 +103,16 @@ function stop() {
 function enterFrame(t, seek = true) {
   current = limit(t, plan.duration);
   const point = plan.at(current);
-  if (seek || (playing && !point.rate && !video.paused)) {
+  if (frameMode) {
+    if (seek && !playing) drawFrames(false);
+  } else if (seek || (playing && !point.rate && !video.paused)) {
     video.pause();
-    video.currentTime = Math.min(point.time, clip.duration - .0001);
+    if (video.readyState >= 1) video.currentTime = Math.min(point.time, clip.duration - .0001);
+    watchPreview();
   }
-  video.style.transformOrigin = (100 * point.x) + '% ' + (100 * point.y) + '%';
-  video.style.transform = 'scale(' + point.zoom + ')';
+  const surface = frameMode ? frames : video;
+  surface.style.transformOrigin = (100 * point.x) + '% ' + (100 * point.y) + '%';
+  surface.style.transform = 'scale(' + point.zoom + ')';
   $('speedTag').hidden = point.rate > .985;
   $('speedTag').classList.toggle('freeze', !point.rate);
   $('speedTag').textContent = point.rate ? Number(point.rate.toFixed(2)) + '×' : '定格';
@@ -54,6 +128,7 @@ function loop(now) {
   // The video element supplies live audio. Wait for actual seeks and buffer
   // fills instead of skipping ahead while decoding a large phone recording.
   if (video.seeking || video.readyState < 2) {
+    watchPreview();
     animation = requestAnimationFrame(loop);
     return;
   }
@@ -71,7 +146,7 @@ function loop(now) {
         if (!video.muted) {
           video.muted = true;
           volumeUI();
-        } else stop();
+        } else useFrames();
       });
     }
   }
@@ -80,12 +155,16 @@ function loop(now) {
 function start(t) {
   stop();
   manual = false;
-  enterFrame(t);
   playing = true;
+  enterFrame(t);
   player.classList.remove('scrubbing');
   player.classList.add('playing');
   player.setAttribute('aria-label', '暂停');
   icon($('toggle'), 'pause', '暂停（空格）');
+  if (frameMode) {
+    drawFrames(true);
+    return;
+  }
   lastTick = performance.now();
   animation = requestAnimationFrame(loop);
 }
@@ -149,14 +228,26 @@ function reset() {
   update();
 }
 function edit(data) {
-  if (clip) URL.revokeObjectURL(clip.url);
+  cancelWait();
+  cancelFrames();
+  frameMode = false;
+  frames.hidden = true;
+  video.hidden = false;
+  $('volume').hidden = false;
+  $('previewNote').hidden = true;
+  if (clip?.url) URL.revokeObjectURL(clip.url);
   clip = data;
   $('stage').classList.toggle('portrait', clip.height > clip.width);
-  video.src = clip.url;
   video.muted = true;
   volumeUI();
   $('home').hidden = true;
   $('editor').hidden = false;
+  // The only HTML video element used at import is the visible, inline player.
+  // Neither metadata parsing nor exporting depends on its events.
+  if (clip.url) {
+    video.src = clip.url;
+    video.load();
+  }
   $('filename').textContent = clip.file.name;
   $('meta').textContent = clip.width + ' × ' + clip.height + ' · ' + Math.round(clip.fps) + ' fps';
   $('thumbs').replaceChildren(...clip.thumbnails);
@@ -171,6 +262,7 @@ function edit(data) {
   $('alternatives').hidden = clip.moments[0].score === 0;
   fit();
   reset();
+  if (!clip.url) useFrames();
   window.scrollTo(0, 0);
   if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) preview();
 }
@@ -189,6 +281,7 @@ async function job(title, work) {
     $('bar').value = v;
     $('percent').textContent = Math.round(100 * v) + '%';
   };
+  $('readHint').hidden = true;
   $('job').textContent = title;
   $('bar').removeAttribute('value');
   $('percent').textContent = '';
@@ -208,32 +301,10 @@ async function job(title, work) {
     }
   }
 }
-function inspect(url, signal) {
-  return new Promise((resolve,reject) => {
-    const el = document.createElement('video');
-    const cancel = () => done(null, signal.reason);
-    const timer = setTimeout(() => done(null, new Error('读取视频超时，请换一段视频重试。')), 15000);
-    function done(value, err) {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', cancel);
-      el.onloadedmetadata = el.onerror = null;
-      el.removeAttribute('src');
-      el.load();
-      if (err) reject(err);
-      else resolve(value);
-    }
-    signal.addEventListener('abort', cancel, {once:true});
-    el.preload = 'metadata';
-    el.onloadedmetadata = () => done({width:el.videoWidth,height:el.videoHeight,duration:el.duration});
-    el.onerror = () => done(null, new Error('无法播放这个文件，请选择 H.264 编码的 MP4 视频。'));
-    el.src = url;
-  });
-}
 async function loadClip(file) {
   if (pending) return;
   const demo = !file;
-  let url;
-  const data = await job(demo ? '正在载入样片' : '正在寻找精彩瞬间', async ({signal, onProgress}) => {
+  const data = await job(demo ? '正在载入样片' : '正在读取视频', async ({signal, onProgress}) => {
     if (!window.VideoDecoder || !window.VideoEncoder)
       throw new Error('此浏览器不支持本地视频编解码，请在新版 Chrome、Edge 或 Safari 中打开。');
     if (demo) {
@@ -255,22 +326,34 @@ async function loadClip(file) {
       signal.throwIfAborted();
       file = new File(chunks, '街球扣篮.mp4', {type:'video/mp4'});
       onProgress(.75);
-      $('job').textContent = '正在寻找精彩瞬间';
+      $('job').textContent = '正在读取视频';
     }
     signal.throwIfAborted();
-    url = URL.createObjectURL(file);
-    const info = await inspect(url, signal);
-    if (!info.width || !info.height || info.duration <= 0)
-      throw new Error('没有找到可播放的视频画面。请重新选择文件。');
-    if (Number.isFinite(info.duration) && info.duration > 90.08)
-      throw new Error('请选择 90 秒以内的片段。建议先把想慢放的回合单独剪出来。');
-    const {analyze} = await import('./analyze.mjs');
-    const result = await analyze(file, {signal, onProgress: v => onProgress(demo ? .75 + .25 * v : v)});
-    if (result.duration > 90.08) throw new Error('请选择 90 秒以内的篮球视频。');
-    return {file, url, ...info, ...result};
+    const {analyze} = await import('./analyze.mjs?v=mobile3');
+    signal.throwIfAborted();
+    const hint = setTimeout(() => {
+      if (!signal.aborted) $('readHint').hidden = false;
+    }, 8000);
+    try {
+      const result = await analyze(file, {
+        signal,
+        onMetadata() {
+          clearTimeout(hint);
+          if (signal.aborted) return;
+          $('readHint').hidden = true;
+          $('job').textContent = '正在寻找精彩瞬间';
+        },
+        onProgress: v => onProgress(demo ? .75 + .25 * v : v),
+      });
+      return {file, ...result};
+    } finally {
+      clearTimeout(hint);
+    }
   });
-  if (data) edit(data);
-  else if (url) URL.revokeObjectURL(url);
+  if (data) {
+    try { data.url = URL.createObjectURL(data.file); } catch { data.url = null; }
+    edit(data);
+  }
 }
 async function save() {
   const sound = $('audio').checked;
@@ -285,9 +368,23 @@ async function save() {
   $('downloadLink').download = clip.file.name.replace(/\.[^.]+$/, '') + '-Hangtime.mp4';
   $('details').textContent = 'MP4 · ' + clock(plan.duration, true) + ' · ' + (result.blob.size / 1048576).toFixed(1) +
       ' MB' + (sound && !result.hasAudio ? ' · 无声（原片无音轨或浏览器不支持音频转换）' : sound ? ' · 含原声' : ' · 已静音');
+  $('shareFile').hidden = true;
+  if (navigator.share && navigator.canShare) {
+    try {
+      shareable = new File([result.blob], $('downloadLink').download, {type:'video/mp4'});
+      $('shareFile').hidden = !navigator.canShare({files:[shareable]});
+    } catch { shareable = null; }
+  }
   $('result').showModal();
 }
+$('shareFile').onclick = async () => {
+  try { await navigator.share({files:[shareable]}); }
+  catch (e) {
+    if (e.name !== 'AbortError') $('details').textContent = '当前浏览器无法分享文件，请点「下载 MP4」或在 Safari 中打开。';
+  }
+};
 $('result').onclose = () => {
+  shareable = null;
   $('movie').pause();
   $('movie').removeAttribute('src');
   $('movie').load();
@@ -303,10 +400,9 @@ function cancelJob() {
 }
 $('cancel').onclick = cancelJob;
 $('busy').oncancel = cancelJob;
-$('choose').onclick = $('change').onclick = () => {stop(); $('file').click()};
+$('choose').onclick = $('change').onclick = () => {stop(); $('file').value = ''; $('file').click()};
 $('file').onchange = e => {
   const file = e.target.files[0];
-  e.target.value = '';
   if (file) loadClip(file);
 };
 $('demo').onclick = () => loadClip();

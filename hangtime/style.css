@@ -232,3 +232,11 @@ dialog .secondary,dialog .primary{height:44px;padding:0 20px}
 #mark:hover{color:var(--orange);border-color:var(--orange)}
 #stage.portrait{aspect-ratio:4/5}
 @media(max-width:380px){.markline{gap:6px}#mark{padding:3px 5px}.frames .icon{width:30px}}
+
+#frames{display:block;width:100%;height:100%;background:#000}
+.hint{font-size:.86rem;color:#bbb;line-height:1.6;margin:0 0 12px}
+#result .actions{flex-wrap:wrap}
+#shareFile:not([hidden])+#downloadLink{background:none;border-color:var(--edge);color:white}
+@media(max-width:560px){
+ #shareFile:not([hidden])+#downloadLink{flex:1 1 100%;border:0;color:var(--muted);font-size:.88rem}
+}

@@ -254,21 +254,36 @@ function canvas(w, h) {
   return el;
 }
 
-export async function analyze(file, { signal, onProgress = () => {} } = {}) {
+export async function analyze(file, { signal, onMetadata, onProgress = () => {} } = {}) {
   signal?.throwIfAborted();
-  onProgress(0);
+  if (!file?.size) throw new Error('视频文件为空，请先将原片下载到设备，再重新选择。');
   const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
+  // Disposing the source releases pending reads even before the first frame.
+  const cancel = () => input.dispose();
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
+    onProgress(0);
+    signal?.throwIfAborted();
     const track = await input.getPrimaryVideoTrack();
-    if (!track || !await track.canDecode())
+    if (!track) throw new Error('没有找到视频轨道。请选择含有画面的录像。');
+    if (!await track.canDecode()) {
+      if (await track.getCodec() === 'hevc')
+        throw new Error('此浏览器无法解码 HEVC（H.265）视频。请用新版 Safari 打开，或先转为 H.264 编码的 MP4。');
       throw new Error('浏览器无法分析这段视频，请试试 H.264 编码的 MP4。');
+    }
     const origin = await track.getFirstTimestamp();
     const duration = await track.computeDuration() - origin;
     if (!(duration > 0 && Number.isFinite(duration))) throw new Error('无法读取视频时长。');
     if (duration > 90.08) throw new Error('请选择 90 秒以内的篮球视频。');
-    const { averagePacketRate } = await track.computePacketStats(120);
+    const { packetCount, averagePacketRate } = await track.computePacketStats(120);
+    if (!packetCount) throw new Error('视频轨道中没有可读取的画面。请重新选择原片。');
     const fps = averagePacketRate > 0 && Number.isFinite(averagePacketRate) ? averagePacketRate : 30;
+    // Display dimensions include phone rotation and pixel aspect ratio.
     const width = await track.getDisplayWidth(), height = await track.getDisplayHeight();
+    if (![width, height].every(n => Number.isFinite(n) && n > 0)) throw new Error('无法读取视频尺寸。请重新选择原片。');
+    signal?.throwIfAborted();
+    onMetadata?.({ width, height, duration, fps });
+    signal?.throwIfAborted();
     const scale = 256 / Math.max(width, height);
     const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
     const ctx = canvas(w, h).getContext('2d', { alpha: false, willReadFrequently: true });
@@ -302,8 +317,17 @@ export async function analyze(file, { signal, onProgress = () => {} } = {}) {
     if (!finder.frames.length) throw new Error('无法读取视频画面。');
     const moments = finder.moments(duration);
     onProgress(1);
-    return { moments, thumbnails, fps, duration };
+    return { moments, thumbnails, width, height, duration, fps };
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (['NotReadableError', 'NotFoundError', 'NotAllowedError', 'SecurityError'].includes(error.name) ||
+        error.message?.includes('Blob reader stopped'))
+      throw new Error('无法读取视频文件。请先把原片完整下载到设备，再从本地文件中选择。', { cause: error });
+    if (error.name === 'UnsupportedInputFormatError')
+      throw new Error('无法识别视频格式。请选择完整的 MP4 或 MOV 文件。', { cause: error });
+    throw error;
   } finally {
+    signal?.removeEventListener('abort', cancel);
     input.dispose();
   }
 }
