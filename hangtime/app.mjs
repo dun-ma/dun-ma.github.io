@@ -190,7 +190,8 @@ async function job(title, work) {
     $('percent').textContent = Math.round(100 * v) + '%';
   };
   $('job').textContent = title;
-  onProgress(0);
+  $('bar').removeAttribute('value');
+  $('percent').textContent = '';
   $('busy').showModal();
   try {
     const value = await work({signal, onProgress});
@@ -238,7 +239,22 @@ async function loadClip(file) {
     if (demo) {
       const response = await fetch('./assets/play.mp4', {signal});
       if (!response.ok) throw new Error('暂时无法载入样片。请重试，或直接选择自己的视频。');
-      file = new File([await response.blob()], '街球扣篮.mp4', {type:'video/mp4'});
+      const reader = response.body?.getReader();
+      const size = Number(response.headers.get('content-length'));
+      const chunks = [];
+      if (reader) {
+        let received = 0;
+        while (true) {
+          const {done, value} = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          received += value.byteLength;
+          if (size) onProgress(.75 * Math.min(1, received / size));
+        }
+      } else chunks.push(await response.blob());
+      signal.throwIfAborted();
+      file = new File(chunks, '街球扣篮.mp4', {type:'video/mp4'});
+      onProgress(.75);
       $('job').textContent = '正在寻找精彩瞬间';
     }
     signal.throwIfAborted();
@@ -249,7 +265,7 @@ async function loadClip(file) {
     if (Number.isFinite(info.duration) && info.duration > 90.08)
       throw new Error('请选择 90 秒以内的片段。建议先把想慢放的回合单独剪出来。');
     const {analyze} = await import('./analyze.mjs');
-    const result = await analyze(file, {signal, onProgress});
+    const result = await analyze(file, {signal, onProgress: v => onProgress(demo ? .75 + .25 * v : v)});
     if (result.duration > 90.08) throw new Error('请选择 90 秒以内的篮球视频。');
     return {file, url, ...info, ...result};
   });

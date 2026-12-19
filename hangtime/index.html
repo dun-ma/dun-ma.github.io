@@ -10,7 +10,11 @@
   <link rel="preload" href="./assets/air.webp" as="image"/>
   <link rel="preload" href="./assets/heading.ttf" as="font" type="font/ttf" crossorigin/>
   <link rel="stylesheet" href="./style.css"/>
+  <link rel="modulepreload" href="./plan.mjs"/>
   <script type="module" src="./app.mjs"></script>
+  <link rel="modulepreload" href="./vendor/mediabunny.min.mjs" fetchpriority="low"/>
+  <link rel="modulepreload" href="./analyze.mjs" fetchpriority="low"/>
+  <link rel="modulepreload" href="./export.mjs" fetchpriority="low"/>
 </head>
 <body>
   <svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
